@@ -16,19 +16,21 @@ the kernels and generate initrd images.
 
 ```
 $ macaronictl --help
-Copyright (c) 2020-2023 Macaroni OS - Daniele Rondina
+Copyright (c) 2020-2026 Macaroni OS - Daniele Rondina
 
-Macaroni Linux System Management Tool
+Macaroni OS System Management Tool
 
 Usage:
    [command]
 
 Available Commands:
+  browser     Manage browsers bootstrap options.
   completion  Generate the autocompletion script for the specified shell
   env-update  Updates environment settings automatically.
   etc-update  Handle configuration file updates.
   help        Help about any command
   kernel      Manage system kernels and initrd.
+  pam         Manage the PAM configuration files of the system.
 
 Flags:
   -c, --config string   Macaronictl configuration file
