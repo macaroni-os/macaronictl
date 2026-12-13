@@ -1,0 +1,7 @@
+{{ template "header" . }}
+auth		sufficient	pam_permit.so
+
+account		include		system-auth
+
+session         optional        pam_loginuid.so
+{{ template "system-session" . }}

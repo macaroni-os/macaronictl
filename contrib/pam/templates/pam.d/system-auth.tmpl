@@ -1,0 +1,41 @@
+{{ template "header" . }}
+auth		required	pam_env.so{{ template "debug" . }}
+{{ if use "pam_ssh" }}
+auth		sufficient	pam_ssh.so
+{{ end }}
+{{ if use "pam_krb5" }}
+auth		{{ template "krb5_control" . }}	pam_krb5.so{{ template "krb5_params" . }}
+{{ end }}
+auth		required	pam_unix.so try_first_pass{{ template "likeauth" . }}{{ template "nullok" . }}{{ template "debug" . }}
+{{/* This is needed to make sure that the Kerberos skip-on-success won't cause a bad jump. */}}
+auth		optional	pam_permit.so
+
+{{ if use "pam_krb5" }}
+account		{{ template "krb5_control" . }}	pam_krb5.so{{ template "krb5_params" . }}
+{{ end }}
+account		required	pam_unix.so{{ template "debug" . }}
+account		optional	pam_permit.so
+
+{{ if use "cracklib" }}
+password	required	pam_cracklib.so difok=2 minlen=8 dcredit=2 ocredit=2 retry=3{{ template "debug" . }}
+{{ end }}
+{{ if use "passwdqc" }}
+password	required	pam_passwdqc.so min=8,8,8,8,8 retry=3
+{{ end }}
+{{ if use "pam_krb5" }}
+password	{{ template "krb5_control" . }}	pam_krb5.so{{ template "krb5_params" . }}
+{{ end }}
+password	required	pam_unix.so try_first_pass{{ template "unix_authtok" . }}{{ template "nullok" . }}{{ template "unix_encryption" . }}{{ template "debug" . }}
+password	optional	pam_permit.so
+
+{{ if use "pam_ssh" }}
+session		optional	pam_ssh.so
+{{ end }}
+{{ template "system-session" . }}
+
+{{ if use "systemd" }}
+-session        optional        pam_systemd.so
+{{ end }}
+{{ if use "elogind" }}
+-session        optional        pam_elogind.so
+{{ end }}

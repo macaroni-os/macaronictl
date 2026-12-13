@@ -1,0 +1,37 @@
+{{ template "header" . }}
+{{ if not (use "minimal") }}
+auth		required	pam_tally2.so onerr=succeed
+{{ end }}
+auth		required	pam_shells.so{{ template "debug" . }}
+auth		required	pam_nologin.so
+auth		include		system-auth
+
+account		required	pam_access.so{{ template "debug" . }}
+account		required	pam_nologin.so
+account		include		system-auth
+{{ if not (use "minimal") }}
+account		required	pam_tally2.so onerr=succeed{{ template "debug" . }}
+{{ end }}
+
+password	include		system-auth
+
+session         optional        pam_loginuid.so
+{{ if use "selinux" }}
+session		required	pam_selinux.so close
+{{ end }}
+session		required	pam_env.so{{ template "debug" . }}
+{{ if not (use "minimal") }}
+session		optional	pam_lastlog.so silent{{ template "debug" . }}
+{{ end }}
+session		include		system-auth
+{{ if use "consolekit" }}
+session		optional	pam_ck_connector.so nox11
+{{ end }}
+{{ if use "selinux" }}
+ # Note: modules that run in the user's context must come after this line.
+session		required	pam_selinux.so multiple open
+{{ end }}
+{{ if not (use "minimal") }}
+session		optional	pam_motd.so motd=/etc/motd
+session		optional	pam_mail.so
+{{ end }}

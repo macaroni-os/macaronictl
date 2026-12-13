@@ -1,0 +1,77 @@
+# USE flags available in the PAM templates.
+# The flags with "default: true" are enabled without --use and follow the
+# defaults of the sys-libs/pam ebuild (+cracklib +nullok +sha512, with
+# elogind always enabled on the pambase build).
+uses:
+  - name: consolekit
+    description: >-
+      Register the user sessions in ConsoleKit with pam_ck_connector
+      (system-login).
+
+  - name: cracklib
+    default: true
+    description: >-
+      Check the strength of the new passwords with pam_cracklib
+      (system-auth). It enables use_authtok on pam_unix.
+
+  - name: debug
+    description: >-
+      Add the debug option to the modules (pam_env, pam_unix, pam_limits,
+      pam_shells, pam_access, pam_lastlog, pam_cracklib, pam_krb5, ...).
+
+  - name: elogind
+    default: true
+    description: >-
+      Register the user sessions in elogind with pam_elogind (system-auth).
+
+  - name: minimal
+    description: >-
+      Disable the modules not essential for the login: pam_tally2,
+      pam_lastlog (system-login), pam_motd and pam_mail.
+
+  - name: mktemp
+    description: >-
+      Create a private temporary directory for every user with pam_mktemp
+      (requires sys-auth/pam_mktemp).
+
+  - name: nullok
+    default: true
+    description: >-
+      Permit the authentication of the users with an empty password
+      (nullok option of pam_unix).
+
+  - name: pam_krb5
+    description: >-
+      Authenticate the users with Kerberos through pam_krb5 before
+      pam_unix (requires sys-auth/pam_krb5). It enables use_authtok on
+      pam_unix.
+
+  - name: pam_ssh
+    description: >-
+      Authenticate the users with the passphrase of their SSH keys and
+      start ssh-agent with pam_ssh (requires sys-auth/pam_ssh).
+
+  - name: passwdqc
+    description: >-
+      Check the strength of the new passwords with pam_passwdqc (requires
+      sys-auth/pam_passwdqc). It enables use_authtok on pam_unix.
+
+  - name: securetty
+    description: >-
+      Permit the root login only on the terminals listed in /etc/securetty
+      with pam_securetty (login).
+
+  - name: selinux
+    description: >-
+      Set the SELinux security context of the user sessions with
+      pam_selinux (system-login).
+
+  - name: sha512
+    default: true
+    description: >-
+      Use SHA512 to hash the new passwords instead of MD5 (pam_unix).
+
+  - name: systemd
+    description: >-
+      Register the user sessions in systemd-logind with pam_systemd
+      (system-auth).
