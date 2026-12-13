@@ -1,0 +1,256 @@
+/*
+Copyright © 2026 Macaroni OS Linux
+See AUTHORS and LICENSE for the license details and contributors.
+*/
+package pam_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/macaroni-os/macaronictl/pkg/pam"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+func writeFile(path, content string) {
+	Expect(os.MkdirAll(filepath.Dir(path), 0755)).To(Succeed())
+	Expect(os.WriteFile(path, []byte(content), 0644)).To(Succeed())
+}
+
+func readFile(path string) string {
+	data, err := os.ReadFile(path)
+	Expect(err).ToNot(HaveOccurred())
+	return string(data)
+}
+
+var _ = Describe("PAM", func() {
+
+	Context("Uses", func() {
+		It("Apply the flags to the defaults", func() {
+			uses, err := pam.NewUses([]string{"cracklib", "elogind", "nullok", "sha512"},
+				[]string{"pam_ssh,-nullok", "+debug -elogind"})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(uses.Enabled()).To(Equal([]string{"cracklib", "debug", "pam_ssh", "sha512"}))
+		})
+
+		It("Reject an invalid flag", func() {
+			_, err := pam.NewUses(nil, []string{"../foo"})
+			Expect(err).To(HaveOccurred())
+		})
+	})
+
+	Context("Uses definitions", func() {
+		It("Merge the definitions of the templates directories", func() {
+			tmp := GinkgoT().TempDir()
+			sysDir := filepath.Join(tmp, "system")
+			userDir := filepath.Join(tmp, "user")
+			writeFile(filepath.Join(sysDir, pam.UsesFile), `
+uses:
+  - name: nullok
+    default: true
+    description: system nullok
+  - name: debug
+    description: debug
+`)
+			writeFile(filepath.Join(userDir, pam.UsesFile), `
+uses:
+  - name: nullok
+    description: user nullok
+  - name: custom
+    default: true
+    description: custom
+`)
+			defs, err := pam.LoadUsesDefinitions([]string{sysDir, filepath.Join(tmp, "nope"), userDir})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(defs.Uses).To(HaveLen(3))
+			Expect(defs.Uses[2].Name).To(Equal("nullok"))
+			Expect(defs.Uses[2].Description).To(Equal("user nullok"))
+			Expect(defs.Defaults()).To(Equal([]string{"custom"}))
+			Expect(defs.Get("debug").Description).To(Equal("debug"))
+			Expect(defs.Get("foo")).To(BeNil())
+
+			uses, err := pam.NewUses(defs.Defaults(), []string{"foo,-bar"})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(defs.Unknown(uses)).To(Equal([]string{"bar", "foo"}))
+		})
+	})
+
+	Context("Diff", func() {
+		It("Return the changed lines", func() {
+			lines := pam.Diff([]byte("a\nb\nc\n"), []byte("a\nc\nd\n"))
+			Expect(lines).To(Equal([]pam.DiffLine{
+				{Op: ' ', Text: "a"},
+				{Op: '-', Text: "b"},
+				{Op: ' ', Text: "c"},
+				{Op: '+', Text: "d"},
+			}))
+		})
+	})
+
+	Context("Engine", func() {
+		var rootfs, sysDir, userDir string
+
+		BeforeEach(func() {
+			tmp := GinkgoT().TempDir()
+			rootfs = filepath.Join(tmp, "rootfs")
+			sysDir = filepath.Join(tmp, "system")
+			userDir = filepath.Join(tmp, "user")
+
+			writeFile(filepath.Join(sysDir, "defs.inc"),
+				`{{ define "debug" }}{{ if use "debug" }} debug{{ end }}{{ end }}`)
+			writeFile(filepath.Join(sysDir, "pam.d", "system-auth.tmpl"), `
+auth		required	pam_env.so{{ template "debug" . }}
+{{ if use "pam_ssh" }}
+auth		sufficient	pam_ssh.so
+{{ end }}
+`)
+			writeFile(filepath.Join(sysDir, "pam.d", "other.tmpl"), "system other\n")
+			writeFile(filepath.Join(userDir, "pam.d", "other.tmpl"), "user other {{ .File }}\n")
+		})
+
+		newEngine := func(flags ...string) *pam.Engine {
+			uses, err := pam.NewUses(nil, flags)
+			Expect(err).ToNot(HaveOccurred())
+			return pam.NewEngine(rootfs, []string{sysDir, userDir}, uses)
+		}
+
+		It("Render the templates", func() {
+			files, err := newEngine("debug", "pam_ssh").Render()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(files).To(HaveLen(2))
+
+			Expect(files[0].Path).To(Equal("pam.d/other"))
+			Expect(string(files[0].Content)).To(Equal("user other pam.d/other\n"))
+
+			Expect(files[1].Path).To(Equal("pam.d/system-auth"))
+			Expect(string(files[1].Content)).To(Equal(
+				"auth\t\trequired\tpam_env.so debug\nauth\t\tsufficient\tpam_ssh.so\n"))
+		})
+
+		It("Fail without templates directories", func() {
+			e := pam.NewEngine(rootfs, []string{filepath.Join(rootfs, "nope")}, pam.Uses{})
+			_, err := e.Render()
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("Apply only the changed files with backup and restore them", func() {
+			etcOther := filepath.Join(rootfs, "etc", "pam.d", "other")
+			etcAuth := filepath.Join(rootfs, "etc", "pam.d", "system-auth")
+			writeFile(etcOther, "old other\n")
+
+			files, err := newEngine().Compare()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(files[0].Status).To(Equal(pam.FileModified))
+			Expect(files[1].Status).To(Equal(pam.FileNew))
+
+			backup, _, err := newEngine().Apply()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(backup).ToNot(BeNil())
+			Expect(backup.Manifest.Operation).To(Equal("apply"))
+			Expect(backup.Manifest.Files).To(Equal([]string{"pam.d/other"}))
+			Expect(backup.Manifest.Created).To(Equal([]string{"pam.d/system-auth"}))
+			Expect(readFile(backup.FilePath("pam.d/other"))).To(Equal("old other\n"))
+			Expect(readFile(etcOther)).To(Equal("user other pam.d/other\n"))
+			Expect(readFile(etcAuth)).To(Equal("auth\t\trequired\tpam_env.so\n"))
+
+			// Without changes the files are not written and the backup
+			// is not created.
+			backup2, files, err := newEngine().Apply()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(backup2).To(BeNil())
+			Expect(pam.HasChanges(files)).To(BeFalse())
+
+			// Only the modified file is written.
+			backup3, _, err := newEngine("pam_ssh").Apply()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(backup3.Manifest.Files).To(Equal([]string{"pam.d/system-auth"}))
+			Expect(backup3.Manifest.Created).To(BeEmpty())
+
+			backups, err := pam.ListBackups(rootfs)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(backups).To(HaveLen(2))
+			Expect(backups[0].Date).To(Equal(backup.Date))
+
+			restored, current, err := pam.RestoreBackup(rootfs, backup.Date)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(restored.Date).To(Equal(backup.Date))
+			Expect(current).ToNot(BeNil())
+			Expect(current.Manifest.Operation).To(Equal("restore"))
+			Expect(readFile(etcOther)).To(Equal("old other\n"))
+			_, err = os.Stat(etcAuth)
+			Expect(os.IsNotExist(err)).To(BeTrue())
+
+			_, _, err = pam.RestoreBackup(rootfs, "../../x")
+			Expect(err).To(HaveOccurred())
+		})
+
+		It("Cleanup only the generated files", func() {
+			etcOther := filepath.Join(rootfs, "etc", "pam.d", "other")
+			etcAuth := filepath.Join(rootfs, "etc", "pam.d", "system-auth")
+			etcCustom := filepath.Join(rootfs, "etc", "pam.d", "custom")
+			generated := pam.GeneratedMarker + " from template pam.d/other.tmpl.\nother\n"
+			writeFile(etcOther, generated)
+			writeFile(etcAuth, "installed by pambase\n")
+			writeFile(etcCustom, pam.GeneratedMarker+"\n")
+
+			// Dry run doesn't touch the files.
+			res, err := newEngine().Cleanup(false, true)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(res.Removed).To(Equal([]string{"pam.d/other"}))
+			Expect(res.Skipped).To(Equal([]string{"pam.d/system-auth"}))
+			Expect(res.Backup).To(BeNil())
+			Expect(readFile(etcOther)).To(Equal(generated))
+
+			res, err = newEngine().Cleanup(false, false)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(res.Removed).To(Equal([]string{"pam.d/other"}))
+			Expect(res.Skipped).To(Equal([]string{"pam.d/system-auth"}))
+			Expect(res.Backup.Manifest.Operation).To(Equal("cleanup"))
+			Expect(readFile(res.Backup.FilePath("pam.d/other"))).To(Equal(generated))
+			_, err = os.Stat(etcOther)
+			Expect(os.IsNotExist(err)).To(BeTrue())
+			Expect(readFile(etcAuth)).To(Equal("installed by pambase\n"))
+			// Files without template are never removed.
+			Expect(readFile(etcCustom)).To(Equal(pam.GeneratedMarker + "\n"))
+
+			res, err = newEngine().Cleanup(true, false)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(res.Removed).To(Equal([]string{"pam.d/system-auth"}))
+			Expect(res.Skipped).To(BeEmpty())
+			_, err = os.Stat(etcAuth)
+			Expect(os.IsNotExist(err)).To(BeTrue())
+
+			res, err = newEngine().Cleanup(true, false)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(res.Backup).To(BeNil())
+			Expect(res.Removed).To(BeEmpty())
+		})
+
+		It("Render the templates of contrib", func() {
+			dirs := []string{"../../contrib/pam/templates"}
+			defs, err := pam.LoadUsesDefinitions(dirs)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(defs.Defaults()).To(Equal([]string{"cracklib", "elogind", "nullok", "sha512"}))
+			for _, u := range defs.Uses {
+				Expect(u.Description).ToNot(BeEmpty(), u.Name)
+			}
+			uses, _ := pam.NewUses(defs.Defaults(), nil)
+			e := pam.NewEngine(rootfs, dirs, uses)
+			files, err := e.Render()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(files).To(HaveLen(9))
+			for _, f := range files {
+				if f.Path == "pam.d/system-auth" {
+					Expect(string(f.Content)).To(ContainSubstring(
+						"password\trequired\tpam_unix.so try_first_pass use_authtok nullok sha512 shadow\n"))
+					Expect(strings.Contains(string(f.Content), "\n\n")).To(BeFalse())
+				}
+				// The cleanup removes only the files with the marker.
+				Expect(pam.IsGenerated(f.Content)).To(BeTrue(), f.Path)
+			}
+		})
+	})
+})

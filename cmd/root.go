@@ -63,6 +63,7 @@ func initCommand(rootCmd *cobra.Command, config *specs.MacaroniCtlConfig) {
 		etcUpdateCommand(config),
 		kernelCmdCommand(config),
 		browserCmdCommand(config),
+		pamCmdCommand(config),
 	)
 }
 
