@@ -54,6 +54,28 @@
 */}}
 {{ define "krb5_account_control" }}[success=2 default=ignore]{{ end }}
 
+{{/*
+  RADIUS_AUTH_CONTROL: like KRB5_AUTH_CONTROL for pam_radius_auth, that is
+  before pam_krb5. On success it skips pam_krb5 (if enabled), the pam_faillock
+  preauth, pam_unix, pam_faillock authfail and pam_permit modules. On failure
+  or with the RADIUS servers not reachable the next modules are used (the
+  local users like root could always login).
+*/}}
+{{ define "radius_auth_control" }}[success={{ if use "pam_krb5" }}5{{ else }}4{{ end }} default=ignore]{{ end }}
+
+{{/*
+  RADIUS_PARAMS: the options of pam_radius_auth. The servers, the shared
+  secrets and the timeouts are configured in /etc/pam_radius_auth.conf (or in the
+  file of the radius_conf variable), the other options are added only if
+  the variable is defined.
+*/}}
+{{ define "radius_params" -}}
+{{ if hasVar "radius_conf" }} conf={{ var "radius_conf" }}{{ end -}}
+{{ if hasVar "radius_client_id" }} client_id={{ var "radius_client_id" }}{{ end -}}
+{{ if hasVar "radius_retry" }} retry={{ var "radius_retry" }}{{ end -}}
+{{ " try_first_pass" }}{{ template "debug" . }}
+{{- end }}
+
 {{/* KRB5_PARAMS */}}
 {{ define "krb5_params" }}{{ template "debug" . }} ignore_root try_first_pass{{ end }}
 

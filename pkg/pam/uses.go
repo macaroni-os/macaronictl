@@ -22,6 +22,7 @@ var useRegex = regexp.MustCompile(`^[a-z0-9][a-z0-9_+-]*$`)
 // of the previous directories. The USE flags are sorted by name.
 func LoadUsesDefinitions(dirs []string) (*UsesDefinitions, error) {
 	defs := make(map[string]*UseDefinition)
+	vars := make(map[string]*VarDefinition)
 
 	for _, dir := range dirs {
 		file := filepath.Join(dir, UsesFile)
@@ -44,6 +45,13 @@ func LoadUsesDefinitions(dirs []string) (*UsesDefinitions, error) {
 			}
 			defs[u.Name] = u
 		}
+
+		for _, v := range d.Vars {
+			if v == nil || !varRegex.MatchString(v.Name) {
+				return nil, fmt.Errorf("Invalid variable in %s", file)
+			}
+			vars[v.Name] = v
+		}
 	}
 
 	ans := &UsesDefinitions{Uses: []*UseDefinition{}}
@@ -51,6 +59,12 @@ func LoadUsesDefinitions(dirs []string) (*UsesDefinitions, error) {
 		ans.Uses = append(ans.Uses, u)
 	}
 	sort.Slice(ans.Uses, func(i, j int) bool { return ans.Uses[i].Name < ans.Uses[j].Name })
+
+	ans.Vars = []*VarDefinition{}
+	for _, v := range vars {
+		ans.Vars = append(ans.Vars, v)
+	}
+	sort.Slice(ans.Vars, func(i, j int) bool { return ans.Vars[i].Name < ans.Vars[j].Name })
 
 	return ans, nil
 }
@@ -63,6 +77,34 @@ func (d *UsesDefinitions) Defaults() []string {
 			ans = append(ans, u.Name)
 		}
 	}
+	return ans
+}
+
+// DefaultVars returns the variables with a default value.
+func (d *UsesDefinitions) DefaultVars() map[string]string {
+	ans := make(map[string]string)
+	for _, v := range d.Vars {
+		if v.Default != nil {
+			ans[v.Name] = *v.Default
+		}
+	}
+	return ans
+}
+
+// UnknownVars returns the variables in input that aren't defined.
+func (d *UsesDefinitions) UnknownVars(vars Vars) []string {
+	known := make(map[string]bool, len(d.Vars))
+	for _, v := range d.Vars {
+		known[v.Name] = true
+	}
+
+	ans := []string{}
+	for name := range vars {
+		if !known[name] {
+			ans = append(ans, name)
+		}
+	}
+	sort.Strings(ans)
 	return ans
 }
 

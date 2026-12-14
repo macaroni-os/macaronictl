@@ -23,8 +23,8 @@ func NewShowUsesCommand(config *specs.MacaroniCtlConfig) *cobra.Command {
 		Use:     "show-uses",
 		Aliases: []string{"uses"},
 		Short:   "Show the USE flags available in the templates.",
-		Long: `Show the USE flags defined in the file ` + pam.UsesFile + ` of the
-templates directories with their description and default value.
+		Long: `Show the USE flags and the variables defined in the file ` + pam.UsesFile + `
+of the templates directories with their description and default value.
 The option --use filters the USE flags to show.
 
 $> macaronictl pam show-uses
@@ -72,20 +72,39 @@ $> macaronictl pam show-uses --use pam_ssh,nullok
 
 			if len(uses) == 0 {
 				fmt.Println("No USE flags defined.")
+			} else {
+				table := tablewriter.NewTable(os.Stdout,
+					tablewriter.WithRowAutoWrap(tw.WrapNormal),
+					tablewriter.WithColumnWidths(tw.NewMapper[int, int]().Set(2, 60)),
+				)
+				table.Header("USE", "Default", "Description")
+				for _, u := range uses {
+					def := "no"
+					if u.Default {
+						def = "yes"
+					}
+					table.Append([]string{u.Name, def, u.Description})
+				}
+				table.Render()
+			}
+
+			// The variables are shown only without the filter of --use.
+			if len(selected) > 0 || len(defs.Vars) == 0 {
 				return
 			}
 
+			fmt.Println()
 			table := tablewriter.NewTable(os.Stdout,
 				tablewriter.WithRowAutoWrap(tw.WrapNormal),
 				tablewriter.WithColumnWidths(tw.NewMapper[int, int]().Set(2, 60)),
 			)
-			table.Header("USE", "Default", "Description")
-			for _, u := range uses {
-				def := "no"
-				if u.Default {
-					def = "yes"
+			table.Header("Variable", "Default", "Description")
+			for _, v := range defs.Vars {
+				def := ""
+				if v.Default != nil {
+					def = *v.Default
 				}
-				table.Append([]string{u.Name, def, u.Description})
+				table.Append([]string{v.Name, def, v.Description})
 			}
 			table.Render()
 		},

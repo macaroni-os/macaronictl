@@ -26,6 +26,8 @@ the previous files are saved in ` + pam.BackupsDir + `/<date>/.
 $> macaronictl pam apply
 
 $> macaronictl pam apply --use pam_ssh,-nullok
+
+$> macaronictl pam apply --pam-templates-dir ./templates --var motd=/etc/motd.local
 `,
 		Run: func(cmd *cobra.Command, args []string) {
 			log := logger.GetDefaultLogger()
@@ -66,6 +68,7 @@ $> macaronictl pam apply --use pam_ssh,-nullok
 
 	flags := c.Flags()
 	flags.StringArrayP("use", "u", []string{}, usesFlagHelp)
+	flags.StringArray("var", []string{}, varsFlagHelp)
 	flags.Bool("diff", false, "Show the differences of the modified files.")
 
 	return c

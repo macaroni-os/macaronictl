@@ -23,6 +23,7 @@ func NewEngine(rootfs string, templatesDirs []string, uses Uses) *Engine {
 		Rootfs:        rootfs,
 		TemplatesDirs: templatesDirs,
 		Uses:          uses,
+		Vars:          Vars{},
 	}
 }
 
@@ -110,8 +111,10 @@ func (e *Engine) Render() ([]*ConfigFile, error) {
 	}
 
 	base := template.New("").Funcs(template.FuncMap{
-		"use":  e.Uses.Use,
-		"join": strings.Join,
+		"use":    e.Uses.Use,
+		"var":    e.Vars.Var,
+		"hasVar": e.Vars.Has,
+		"join":   strings.Join,
 	})
 	for _, rel := range sortedKeys(incs) {
 		data, err := os.ReadFile(incs[rel])
@@ -145,6 +148,7 @@ func (e *Engine) Render() ([]*ConfigFile, error) {
 			File:     file,
 			Template: rel,
 			Uses:     e.Uses.Enabled(),
+			Vars:     e.Vars,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("Error on render %s: %s", tmpls[rel], err.Error())

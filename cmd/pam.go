@@ -29,6 +29,12 @@ with extension .inc contain the definitions shared by the templates.
 
 The USE flags available and their defaults are defined in the file
 ` + pam.UsesFile + ` of the templates directories (see "macaronictl pam show-uses").
+
+The option --var key=value defines a variable available in the templates
+with {{ var "key" }} (it fails if the variable is not defined) or
+{{ .Vars.key }}. The function {{ hasVar "key" }} checks if the variable
+is defined. The variables could be described in ` + pam.UsesFile + ` with
+an optional default value.
 `,
 	}
 

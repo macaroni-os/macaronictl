@@ -17,6 +17,9 @@ import (
 const usesFlagHelp = `USE flags to enable (ex. pam_ssh) or disable (ex. -nullok).
 Multiple flags could be separated by comma.`
 
+const varsFlagHelp = `Variable available in the templates in the format key=value
+(ex. motd=/etc/motd.local). Repeat the option for every variable.`
+
 // templatesDirs returns the templates directories from the flags of
 // the command.
 func templatesDirs(cmd *cobra.Command) []string {
@@ -51,21 +54,47 @@ func newUses(cmd *cobra.Command, dirs []string) (*pam.UsesDefinitions, pam.Uses,
 	return defs, uses, nil
 }
 
+// newVars returns the variables with the defaults of the templates
+// directories and the variables of the command.
+func newVars(cmd *cobra.Command, defs *pam.UsesDefinitions) (pam.Vars, error) {
+	flags, _ := cmd.Flags().GetStringArray("var")
+	vars, err := pam.NewVars(defs.DefaultVars(), flags)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, v := range defs.UnknownVars(vars) {
+		logger.GetDefaultLogger().Warning(fmt.Sprintf(
+			"Variable %s is not defined in %s.", v, pam.UsesFile))
+	}
+
+	return vars, nil
+}
+
 // newEngine creates the engine from the flags of the command.
 func newEngine(cmd *cobra.Command, withUses bool) (*pam.Engine, error) {
 	rootfs, _ := cmd.Flags().GetString("rootfs")
 	dirs := templatesDirs(cmd)
 
 	uses := pam.Uses{}
+	vars := pam.Vars{}
 	if withUses {
-		var err error
-		_, uses, err = newUses(cmd, dirs)
+		defs, u, err := newUses(cmd, dirs)
+		if err != nil {
+			return nil, err
+		}
+		uses = u
+
+		vars, err = newVars(cmd, defs)
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	return pam.NewEngine(rootfs, dirs, uses), nil
+	engine := pam.NewEngine(rootfs, dirs, uses)
+	engine.Vars = vars
+
+	return engine, nil
 }
 
 func printDiff(c *pam.FileCompare) {

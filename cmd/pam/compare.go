@@ -31,6 +31,8 @@ $> macaronictl pam compare
 $> macaronictl pam compare --use pam_ssh --use -nullok --diff
 
 $> macaronictl pam compare --rootfs /mnt/rootfs --pam-templates-dir ./templates
+
+$> macaronictl pam compare --pam-templates-dir ./templates --var motd=/etc/motd.local
 `,
 		Run: func(cmd *cobra.Command, args []string) {
 			log := logger.GetDefaultLogger()
@@ -86,6 +88,7 @@ $> macaronictl pam compare --rootfs /mnt/rootfs --pam-templates-dir ./templates
 
 	flags := c.Flags()
 	flags.StringArrayP("use", "u", []string{}, usesFlagHelp)
+	flags.StringArray("var", []string{}, varsFlagHelp)
 	flags.Bool("diff", false, "Show the differences of the modified files.")
 	flags.Bool("exit-code", false, "Exit with code 1 if there are differences.")
 	flags.Bool("json", false, "JSON output")

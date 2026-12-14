@@ -41,6 +41,14 @@ uses:
       pam_unix (requires sys-auth/pam_krb5). It enables use_authtok on
       pam_unix.
 
+  - name: pam_radius
+    description: >-
+      Authenticate the users with a RADIUS server through pam_radius_auth
+      before pam_krb5 and pam_unix (requires sys-auth/pam_radius). The
+      RADIUS servers are configured in /etc/pam_radius_auth.conf (not
+      generated).
+      The users must exist on the system.
+
   - name: pam_ssh
     description: >-
       Authenticate the users with the passphrase of their SSH keys and
@@ -76,3 +84,22 @@ uses:
     description: >-
       Register the user sessions in systemd-logind with pam_systemd
       (system-auth).
+
+# Variables available in the templates (--var key=value).
+vars:
+  - name: radius_client_id
+    description: >-
+      The NAS-Identifier sent to the RADIUS servers (client_id option of
+      pam_radius_auth). Without it the PAM service name is used, an empty
+      value disables the attribute.
+
+  - name: radius_conf
+    description: >-
+      The configuration file of pam_radius_auth with the RADIUS servers,
+      the shared secrets and the timeouts (conf option, default
+      /etc/pam_radius_auth.conf).
+
+  - name: radius_retry
+    description: >-
+      The number of times pam_radius_auth re-sends a request to a RADIUS
+      server without response (retry option).

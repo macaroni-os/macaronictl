@@ -5,6 +5,7 @@ See AUTHORS and LICENSE for the license details and contributors.
 package pam_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,6 +43,25 @@ var _ = Describe("PAM", func() {
 		})
 	})
 
+	Context("Vars", func() {
+		It("Apply the flags to the defaults", func() {
+			vars, err := pam.NewVars(map[string]string{"radius_server": "127.0.0.1", "timeout": "3"},
+				[]string{"radius_server=10.0.0.1,10.0.0.2", "secret=a=b", "empty="})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(vars.List()).To(Equal([]string{
+				"empty=", "radius_server=10.0.0.1,10.0.0.2", "secret=a=b", "timeout=3"}))
+			Expect(vars.Has("empty")).To(BeTrue())
+			Expect(vars.Has("foo")).To(BeFalse())
+		})
+
+		It("Reject an invalid variable", func() {
+			for _, f := range []string{"radius_server", "=value", "radius-server=1", "1var=1"} {
+				_, err := pam.NewVars(nil, []string{f})
+				Expect(err).To(HaveOccurred(), f)
+			}
+		})
+	})
+
 	Context("Uses definitions", func() {
 		It("Merge the definitions of the templates directories", func() {
 			tmp := GinkgoT().TempDir()
@@ -75,6 +95,47 @@ uses:
 			uses, err := pam.NewUses(defs.Defaults(), []string{"foo,-bar"})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(defs.Unknown(uses)).To(Equal([]string{"bar", "foo"}))
+		})
+
+		It("Merge the variables of the templates directories", func() {
+			tmp := GinkgoT().TempDir()
+			sysDir := filepath.Join(tmp, "system")
+			userDir := filepath.Join(tmp, "user")
+			writeFile(filepath.Join(sysDir, pam.UsesFile), `
+vars:
+  - name: radius_server
+    default: 127.0.0.1
+    description: system radius
+  - name: radius_secret
+    description: secret
+`)
+			writeFile(filepath.Join(userDir, pam.UsesFile), `
+vars:
+  - name: radius_server
+    default: 10.0.0.1
+    description: user radius
+  - name: radius_timeout
+    default: ""
+    description: timeout
+`)
+			defs, err := pam.LoadUsesDefinitions([]string{sysDir, userDir})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(defs.Vars).To(HaveLen(3))
+			Expect(defs.Vars[1].Name).To(Equal("radius_server"))
+			Expect(defs.Vars[1].Description).To(Equal("user radius"))
+			Expect(defs.DefaultVars()).To(Equal(map[string]string{
+				"radius_server": "10.0.0.1", "radius_timeout": ""}))
+
+			vars, err := pam.NewVars(defs.DefaultVars(), []string{"foo=1", "radius_secret=s"})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(defs.UnknownVars(vars)).To(Equal([]string{"foo"}))
+		})
+
+		It("Reject an invalid variable definition", func() {
+			dir := GinkgoT().TempDir()
+			writeFile(filepath.Join(dir, pam.UsesFile), "vars:\n  - name: radius-server\n")
+			_, err := pam.LoadUsesDefinitions([]string{dir})
+			Expect(err).To(HaveOccurred())
 		})
 	})
 
@@ -128,6 +189,29 @@ auth		sufficient	pam_ssh.so
 			Expect(files[1].Path).To(Equal("pam.d/system-auth"))
 			Expect(string(files[1].Content)).To(Equal(
 				"auth\t\trequired\tpam_env.so debug\nauth\t\tsufficient\tpam_ssh.so\n"))
+		})
+
+		It("Render the variables", func() {
+			writeFile(filepath.Join(userDir, "pam.d", "sshd.tmpl"),
+				"session optional pam_motd.so motd={{ var \"motd\" }}{{ .Vars.motd_opts }}{{ if hasVar \"motd_dir\" }} motd_dir={{ var \"motd_dir\" }}{{ end }}\n")
+
+			e := newEngine()
+			e.Vars, _ = pam.NewVars(nil, []string{"motd=/etc/motd.local", "motd_opts= noupdate"})
+			files, err := e.Render()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(files[1].Path).To(Equal("pam.d/sshd"))
+			Expect(string(files[1].Content)).To(Equal("session optional pam_motd.so motd=/etc/motd.local noupdate\n"))
+
+			e.Vars["motd_dir"] = "/etc/motd.d"
+			files, err = e.Render()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(string(files[1].Content)).To(Equal("session optional pam_motd.so motd=/etc/motd.local noupdate motd_dir=/etc/motd.d\n"))
+
+			// A variable used with var and not defined is an error.
+			e.Vars = pam.Vars{}
+			_, err = e.Render()
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("Variable motd not defined"))
 		})
 
 		It("Fail without templates directories", func() {
@@ -286,6 +370,81 @@ auth		sufficient	pam_ssh.so
 					Expect(content).To(ContainSubstring("password\trequired\tpam_passwdqc.so"))
 				}
 			}
+		})
+
+		It("Render pam_radius of contrib", func() {
+			dirs := []string{"../../contrib/pam/templates"}
+			defs, err := pam.LoadUsesDefinitions(dirs)
+			Expect(err).ToNot(HaveOccurred())
+
+			for _, v := range defs.Vars {
+				Expect(v.Description).ToNot(BeEmpty(), v.Name)
+			}
+
+			var vars []string
+			render := func(flags ...string) string {
+				uses, err := pam.NewUses(defs.Defaults(), flags)
+				Expect(err).ToNot(HaveOccurred())
+				e := pam.NewEngine(rootfs, dirs, uses)
+				e.Vars, err = pam.NewVars(defs.DefaultVars(), vars)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(defs.UnknownVars(e.Vars)).To(BeEmpty())
+				files, err := e.Render()
+				Expect(err).ToNot(HaveOccurred())
+				// The RADIUS configuration is not generated.
+				Expect(files).To(HaveLen(9))
+				for _, f := range files {
+					if f.Path == "pam.d/system-auth" {
+						return string(f.Content)
+					}
+				}
+				Fail("pam.d/system-auth not generated")
+				return ""
+			}
+
+			// Check that the success jump of the module lands at the end
+			// of the auth stack.
+			checkJump := func(content, module string, expected int) {
+				auth := []string{}
+				for _, line := range strings.Split(content, "\n") {
+					if strings.HasPrefix(line, "auth\t") {
+						auth = append(auth, line)
+					}
+				}
+				for i, line := range auth {
+					if strings.Contains(line, module) {
+						Expect(line).To(ContainSubstring(fmt.Sprintf("[success=%d default=ignore]", expected)))
+						Expect(i+expected+1).To(Equal(len(auth)), module)
+						return
+					}
+				}
+				Fail(module + " not found")
+			}
+
+			Expect(render()).ToNot(ContainSubstring("pam_radius"))
+
+			content := render("pam_radius")
+			Expect(content).To(ContainSubstring("\tpam_radius_auth.so try_first_pass\n"))
+			checkJump(content, "pam_radius_auth.so", 4)
+
+			content = render("pam_radius", "pam_krb5", "pam_ssh", "debug")
+			Expect(content).To(ContainSubstring("\tpam_radius_auth.so try_first_pass debug\n"))
+			checkJump(content, "pam_radius_auth.so", 5)
+			checkJump(content, "pam_krb5.so", 4)
+
+			// The options are added only with the variables.
+			vars = []string{"radius_client_id=macaroni-01", "radius_retry=2", "radius_conf=/etc/pam_radius_custom.conf"}
+			content = render("pam_radius")
+			Expect(content).To(ContainSubstring(
+				"\tpam_radius_auth.so conf=/etc/pam_radius_custom.conf client_id=macaroni-01 retry=2 try_first_pass\n"))
+			checkJump(content, "pam_radius_auth.so", 4)
+
+			// An empty client_id disables the NAS-Identifier.
+			vars = []string{"radius_client_id="}
+			Expect(render("pam_radius")).To(ContainSubstring("\tpam_radius_auth.so client_id= try_first_pass\n"))
+
+			// Without pam_radius the variables are ignored.
+			Expect(render()).ToNot(ContainSubstring("pam_radius"))
 		})
 	})
 })

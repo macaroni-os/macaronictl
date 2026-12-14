@@ -3,6 +3,9 @@ auth		required	pam_env.so{{ template "debug" . }}
 {{ if use "pam_ssh" }}
 auth		sufficient	pam_ssh.so
 {{ end }}
+{{ if use "pam_radius" }}
+auth		{{ template "radius_auth_control" . }}	pam_radius_auth.so{{ template "radius_params" . }}
+{{ end }}
 {{ if use "pam_krb5" }}
 auth		{{ template "krb5_auth_control" . }}	pam_krb5.so{{ template "krb5_params" . }}
 {{ end }}
