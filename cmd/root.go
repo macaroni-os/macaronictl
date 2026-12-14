@@ -22,7 +22,7 @@ const (
 
 Macaroni OS System Management Tool`
 
-	MACARONICTL_VERSION = `0.11.0`
+	MACARONICTL_VERSION = `0.12.0`
 )
 
 var (
