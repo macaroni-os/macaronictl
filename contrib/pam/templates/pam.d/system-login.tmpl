@@ -1,7 +1,4 @@
 {{ template "header" . }}
-{{ if not (use "minimal") }}
-auth		required	pam_tally2.so onerr=succeed
-{{ end }}
 auth		required	pam_shells.so{{ template "debug" . }}
 auth		required	pam_nologin.so
 auth		include		system-auth
@@ -9,9 +6,6 @@ auth		include		system-auth
 account		required	pam_access.so{{ template "debug" . }}
 account		required	pam_nologin.so
 account		include		system-auth
-{{ if not (use "minimal") }}
-account		required	pam_tally2.so onerr=succeed{{ template "debug" . }}
-{{ end }}
 
 password	include		system-auth
 

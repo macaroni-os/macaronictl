@@ -4,20 +4,23 @@ auth		required	pam_env.so{{ template "debug" . }}
 auth		sufficient	pam_ssh.so
 {{ end }}
 {{ if use "pam_krb5" }}
-auth		{{ template "krb5_control" . }}	pam_krb5.so{{ template "krb5_params" . }}
+auth		{{ template "krb5_auth_control" . }}	pam_krb5.so{{ template "krb5_params" . }}
 {{ end }}
-auth		required	pam_unix.so try_first_pass{{ template "likeauth" . }}{{ template "nullok" . }}{{ template "debug" . }}
-{{/* This is needed to make sure that the Kerberos skip-on-success won't cause a bad jump. */}}
+auth		requisite	pam_faillock.so preauth{{ template "debug" . }}
+{{/* success=1 skips pam_faillock authfail on a successful authentication; the closing pam_permit terminates the stack (also used by the Kerberos jumps). */}}
+auth		[success=1 new_authtok_reqd=1 ignore=ignore default=bad]	pam_unix.so try_first_pass{{ template "likeauth" . }}{{ template "nullok" . }}{{ template "debug" . }}
+auth		[default=die]	pam_faillock.so authfail{{ template "debug" . }}
 auth		optional	pam_permit.so
 
 {{ if use "pam_krb5" }}
-account		{{ template "krb5_control" . }}	pam_krb5.so{{ template "krb5_params" . }}
+account		{{ template "krb5_account_control" . }}	pam_krb5.so{{ template "krb5_params" . }}
 {{ end }}
 account		required	pam_unix.so{{ template "debug" . }}
+account		required	pam_faillock.so{{ template "debug" . }}
 account		optional	pam_permit.so
 
-{{ if use "cracklib" }}
-password	required	pam_cracklib.so difok=2 minlen=8 dcredit=2 ocredit=2 retry=3{{ template "debug" . }}
+{{ if use "pwquality" }}
+password	required	pam_pwquality.so difok=2 minlen=8 dcredit=2 ocredit=2 retry=3{{ template "debug" . }}
 {{ end }}
 {{ if use "passwdqc" }}
 password	required	pam_passwdqc.so min=8,8,8,8,8 retry=3
