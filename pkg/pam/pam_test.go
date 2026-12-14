@@ -30,10 +30,10 @@ var _ = Describe("PAM", func() {
 
 	Context("Uses", func() {
 		It("Apply the flags to the defaults", func() {
-			uses, err := pam.NewUses([]string{"cracklib", "elogind", "nullok", "sha512"},
+			uses, err := pam.NewUses([]string{"pwquality", "elogind", "nullok", "sha512"},
 				[]string{"pam_ssh,-nullok", "+debug -elogind"})
 			Expect(err).ToNot(HaveOccurred())
-			Expect(uses.Enabled()).To(Equal([]string{"cracklib", "debug", "pam_ssh", "sha512"}))
+			Expect(uses.Enabled()).To(Equal([]string{"debug", "pam_ssh", "pwquality", "sha512"}))
 		})
 
 		It("Reject an invalid flag", func() {
@@ -233,7 +233,7 @@ auth		sufficient	pam_ssh.so
 			dirs := []string{"../../contrib/pam/templates"}
 			defs, err := pam.LoadUsesDefinitions(dirs)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(defs.Defaults()).To(Equal([]string{"cracklib", "elogind", "nullok", "sha512"}))
+			Expect(defs.Defaults()).To(Equal([]string{"elogind", "nullok", "pwquality", "sha512"}))
 			for _, u := range defs.Uses {
 				Expect(u.Description).ToNot(BeEmpty(), u.Name)
 			}
@@ -243,13 +243,48 @@ auth		sufficient	pam_ssh.so
 			Expect(err).ToNot(HaveOccurred())
 			Expect(files).To(HaveLen(9))
 			for _, f := range files {
-				if f.Path == "pam.d/system-auth" {
-					Expect(string(f.Content)).To(ContainSubstring(
+				content := string(f.Content)
+				switch f.Path {
+				case "pam.d/system-auth":
+					Expect(content).To(ContainSubstring("pam_faillock.so preauth"))
+					Expect(content).To(ContainSubstring("[default=die]\tpam_faillock.so authfail"))
+					Expect(content).To(ContainSubstring("account\t\trequired\tpam_faillock.so"))
+					Expect(content).To(ContainSubstring("password\trequired\tpam_pwquality.so difok=2"))
+					Expect(content).To(ContainSubstring(
 						"password\trequired\tpam_unix.so try_first_pass use_authtok nullok sha512 shadow\n"))
-					Expect(strings.Contains(string(f.Content), "\n\n")).To(BeFalse())
+					Expect(content).ToNot(ContainSubstring("pam_cracklib"))
+					Expect(strings.Contains(content, "\n\n")).To(BeFalse())
+				case "pam.d/system-login":
+					Expect(content).ToNot(ContainSubstring("pam_tally2"))
 				}
 				// The cleanup removes only the files with the marker.
 				Expect(pam.IsGenerated(f.Content)).To(BeTrue(), f.Path)
+			}
+
+			// Without pwquality the password check and use_authtok are disabled.
+			uses, _ = pam.NewUses(defs.Defaults(), []string{"-pwquality"})
+			files, err = pam.NewEngine(rootfs, dirs, uses).Render()
+			Expect(err).ToNot(HaveOccurred())
+			for _, f := range files {
+				if f.Path == "pam.d/system-auth" {
+					Expect(string(f.Content)).ToNot(ContainSubstring("pam_pwquality"))
+					Expect(string(f.Content)).ToNot(ContainSubstring("use_authtok"))
+				}
+			}
+
+			// The optional stacks must render with the matching Kerberos
+			// jumps and the passwdqc module.
+			uses, _ = pam.NewUses(defs.Defaults(), []string{"pam_krb5", "pam_ssh", "passwdqc"})
+			files, err = pam.NewEngine(rootfs, dirs, uses).Render()
+			Expect(err).ToNot(HaveOccurred())
+			for _, f := range files {
+				if f.Path == "pam.d/system-auth" {
+					content := string(f.Content)
+					Expect(content).To(ContainSubstring("auth\t\t[success=4 default=ignore]\tpam_krb5.so"))
+					Expect(content).To(ContainSubstring("account\t\t[success=2 default=ignore]\tpam_krb5.so"))
+					Expect(content).To(ContainSubstring("password\t[success=1 default=ignore]\tpam_krb5.so"))
+					Expect(content).To(ContainSubstring("password\trequired\tpam_passwdqc.so"))
+				}
 			}
 		})
 	})

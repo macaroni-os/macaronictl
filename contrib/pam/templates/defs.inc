@@ -1,6 +1,7 @@
 {{/*
   Definitions shared by the PAM templates. They follow the macros of
-  basic-conf and linux-pam-conf of Gentoo pambase-20190402.
+  basic-conf and linux-pam-conf of the Gentoo pambase package (Linux-PAM
+  >= 1.5 stack).
 
   The definitions that add options start with a space, so they could be
   appended to the module options:
@@ -27,7 +28,7 @@
 {{ define "unix_encryption" }}{{ if use "sha512" }} sha512{{ else }} md5{{ end }} shadow{{ end }}
 
 {{/* UNIX_AUTHTOK: use_authtok only with modules that check the password. */}}
-{{ define "unix_authtok" }}{{ if or (use "pam_krb5") (use "cracklib") (use "passwdqc") }} use_authtok{{ end }}{{ end }}
+{{ define "unix_authtok" }}{{ if or (use "pam_krb5") (use "pwquality") (use "passwdqc") }} use_authtok{{ end }}{{ end }}
 
 {{/*
   KRB5_CONTROL: ignore failures and errors from Kerberos (falling back on
@@ -38,6 +39,20 @@
   pam_krb5 with KRB5_CONTROL is pam_unix!
 */}}
 {{ define "krb5_control" }}[success=1 default=ignore]{{ end }}
+
+{{/*
+  KRB5_AUTH_CONTROL: like KRB5_CONTROL for the auth stack, where Kerberos
+  success skips the pam_faillock preauth, pam_unix, pam_faillock authfail
+  and pam_permit modules (Linux-PAM >= 1.5 stack).
+*/}}
+{{ define "krb5_auth_control" }}[success=4 default=ignore]{{ end }}
+
+{{/*
+  KRB5_ACCOUNT_CONTROL: like KRB5_CONTROL for the account stack, where
+  Kerberos success skips pam_unix and pam_faillock and lands on the
+  closing pam_permit.
+*/}}
+{{ define "krb5_account_control" }}[success=2 default=ignore]{{ end }}
 
 {{/* KRB5_PARAMS */}}
 {{ define "krb5_params" }}{{ template "debug" . }} ignore_root try_first_pass{{ end }}

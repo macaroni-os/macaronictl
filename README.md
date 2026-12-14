@@ -333,19 +333,24 @@ The command uses the simple Golang Template engine and not the Helm engine
 like in mark-devkit to reduce the size of the vendor directory.
 For pam files we think that the simple template is pretty sufficient.
 
+The generated `system-auth` stack uses `pam_faillock` for the failed login
+counting and the `pwquality`/`passwdqc` USE flags to check the strength of
+the new passwords with the `pam_pwquality`/`pam_passwdqc` modules (the
+deprecated `pam_cracklib` module is not available in Linux-PAM >= 1.5).
+
 The USE flags available, their description and their default value are
 defined in the file `uses.yaml` of the templates directories. A USE flag of
 `--pam-templates-dir` overrides the USE flag with the same name:
 
 ```yaml
 uses:
-  - name: cracklib
+  - name: pwquality
     default: true
     description: >-
-      Check the strength of the new passwords with pam_cracklib.
+      Check the strength of the new passwords with pam_pwquality.
 ```
 
-The default templates enable `cracklib elogind nullok sha512` and support also
+The default templates enable `pwquality elogind nullok sha512` and support also
 `consolekit`, `debug`, `minimal`, `mktemp`, `pam_krb5`, `pam_ssh`, `passwdqc`,
 `securetty`, `selinux`, `systemd`. A USE flag not defined in `uses.yaml`
 generates a warning.
