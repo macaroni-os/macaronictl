@@ -10,8 +10,8 @@
 
 The Macaroni OS knife tool to control your system.
 
-At the moment, it contains only the commands to control
-the kernels and generate initrd images.
+It contains the commands to control the kernels, generate initrd
+images and the GRUB boot menu, manage the PAM configuration and more.
 
 
 ```
@@ -24,6 +24,7 @@ Usage:
    [command]
 
 Available Commands:
+  boot        Manage the GRUB 2 boot menu using /etc/boot.conf.
   browser     Manage browsers bootstrap options.
   completion  Generate the autocompletion script for the specified shell
   env-update  Updates environment settings automatically.
@@ -149,6 +150,11 @@ $> # if not present or to the next release of the same kernel after the
 $> # upgrade. In addition, it purges old initrd images and update grub.cfg.
 $> macaronictl kernel geninitrd --all --set-links --purge --grub
 
+$> # Generate all initrd images of the kernels available on boot dir,
+$> # purge old initrd images and regenerate the GRUB menu from the
+$> # /etc/boot.conf file (like macaronictl boot update).
+$> macaronictl kernel geninitrd --all --purge --boot-update
+
 $> # Just show what dracut commands will be executed for every initrd images.
 $> macaronictl kernel geninitrd --all --dry-run
 
@@ -170,11 +176,14 @@ Aliases:
 
 Flags:
       --all                          Rebuild all images with kernel.
+      --boot-conf string             Path of the boot configuration file used with --boot-update. (default "/etc/boot.conf")
+      --boot-conf-defaults string    Path of the file with the default boot settings used with --boot-update. (default "/etc/boot.conf.defaults")
+      --boot-update                  Update grub.cfg from /etc/boot.conf (like macaronictl boot update).
       --bootdir string               Directory where analyze kernel files. (default "/boot")
       --dracut-opts string           Override the default dracut options used on the initrd image generation.
                                      Set the MACARONICTL_DRACUT_ARGS env in alternative.
       --dry-run                      Dry run commands.
-      --grub                         Update grub.cfg.
+      --grub                         Update grub.cfg with grub-mkconfig.
   -h, --help                         help for geninitrd
       --kernel-profiles-dir string   Specify the directory where read the kernel types profiles supported. (default "/etc/macaroni/kernels-profiles/")
       --ktype string                 Specify the kernel type of the initrd image to build.
@@ -184,6 +193,135 @@ Flags:
 
 Global Flags:
   -c, --config string   MacaroniCtl configuration file
+  -d, --debug           Enable debug output.
+```
+
+## Boot subcommands
+
+The `boot` subcommands generate the GRUB 2 boot menu (`/boot/grub/grub.cfg`)
+from the file `/etc/boot.conf`, following the setup of the ego `boot-update`
+command of Funtoo/Macaroni OS. The existing `/etc/boot.conf` files of ego
+are supported without changes.
+
+The default settings are read from `/etc/boot.conf.defaults` or, if the file
+is not present, from the defaults embedded in `macaronictl` (see
+`macaronictl boot show --defaults`). The menu sections inherit the settings
+of the `default` section and a setting with `+=` appends its value to the
+inherited value:
+
+```
+boot {
+	generate grub
+	default "Macaroni"
+	timeout 3
+}
+
+"Macaroni" {
+	kernel kernel[-v]
+	initrd initramfs[-v]
+	params += quiet
+}
+```
+
+The kernel patterns with `[-v]` match the kernel images with a version
+(for example `kernel-vanilla-x86_64-6.12.8-macaroni`) and the same suffix
+is used to find the initrd image of every kernel. The values `root=auto`
+and `rootfstype=auto` are resolved from `/etc/fstab`. Only GRUB is supported
+as bootloader (`generate grub`).
+
+Before the generation of the menu the filesystems of the boot directories
+defined in `/etc/fstab` and not mounted are mounted and then unmounted at
+the end. The early CPU microcode image (`early_ucode.cpio` for Intel,
+`amd-uc.img` for AMD) is regenerated and added to every Linux entry.
+
+The `attempt` and `success` subcommands supply the same workflow of ego to
+try a new kernel: the attempted kernel is used only for the next boot (with
+the `attemptparams` parameters, default `panic=10`) and after the boot
+`macaronictl boot success` promotes it as default. The identifiers of the
+kernels are saved in `/etc/boot.d/config/kernel/` with the same format of ego.
+
+When `macaronictl` is called as `boot-update` (for example through a symlink)
+the arguments are passed to the `boot` command and the ego options
+`--show-defaults`, `--show`, `--set-default` and `--check` are supported.
+
+The option `--rootfs` (default `/`, or the `ROOT` env) defines the root
+filesystem of the target system, the option `--dry-run` shows the menu
+entries without writing the boot files and the option `--device-shift FROM,TO`
+adjusts the devices references of the menu entries (for example `sda,sdb`).
+
+The options `--boot-conf` (default `/etc/boot.conf`) and `--boot-conf-defaults`
+(default `/etc/boot.conf.defaults`) define the paths, relative to the rootfs,
+of the configuration file and of the defaults file. The embedded defaults are
+used only when the default `/etc/boot.conf.defaults` is not present, a
+missing file defined with `--boot-conf-defaults` is an error. The same options
+are available on `macaronictl kernel geninitrd` with `--boot-update`.
+
+```bash
+# Regenerate the GRUB menu.
+$> macaronictl boot update
+$> macaronictl boot update --dry-run
+
+# Try a kernel only for the next boot (by name or position in the menu)
+# and, after the boot, promote it as default.
+$> macaronictl boot attempt kernel-vanilla-x86_64-6.12.8-macaroni
+$> macaronictl boot success
+
+# Set the default kernel of the menu.
+$> macaronictl boot set-default kernel-vanilla-x86_64-6.12.8-macaroni
+
+# Show a setting or the default settings.
+$> macaronictl boot show boot/timeout
+$> macaronictl boot show --defaults
+
+# Validate /etc/boot.conf.
+$> macaronictl boot check
+
+# Regenerate the CPU microcode image.
+$> macaronictl boot microcode
+
+# Same commands with the ego syntax.
+$> ln -s /usr/bin/macaronictl /usr/sbin/boot-update
+$> boot-update
+$> boot-update --show-defaults
+$> boot-update --set-default kernel-vanilla-x86_64-6.12.8-macaroni
+```
+
+The command `macaronictl kernel geninitrd --boot-update` regenerates the
+GRUB menu from `/etc/boot.conf` after the generation of the initrd images
+(it's an alternative of the option `--grub` that uses `grub-mkconfig`).
+
+```
+$> macaronictl boot --help
+Generate the GRUB 2 boot menu from the file /etc/boot.conf
+compatible with the ego boot-update configuration.
+
+Usage:
+   boot [flags]
+   boot [command]
+
+Available Commands:
+  attempt     Try a kernel for the next boot.
+  check       Validate the boot configuration.
+  microcode   Regenerate the CPU microcode image.
+  set-default Set the default kernel of the menu.
+  show        Show the boot settings.
+  success     Record the boot and promote the attempted kernel.
+  update      Regenerate the GRUB menu.
+
+Flags:
+      --boot-conf string            Path of the boot configuration file (relative to the rootfs). (default "/etc/boot.conf")
+      --boot-conf-defaults string   Path of the file with the default boot settings (relative to the rootfs). (default "/etc/boot.conf.defaults")
+      --check                       Validate the file /etc/boot.conf.
+      --device-shift string         Adjust the devices references in the format FROM,TO.
+      --dry-run                     Show the boot menu without write the boot files.
+  -h, --help                        help for boot
+      --rootfs string               Override the root filesystem of the target system. Set the ROOT env in alternative. (default "/")
+      --set-default string          Set the default kernel image.
+      --show string                 Show the value of a setting in the format section/key.
+      --show-defaults               Show the default boot settings.
+
+Global Flags:
+  -c, --config string   Macaronictl configuration file
   -d, --debug           Enable debug output.
 ```
 
