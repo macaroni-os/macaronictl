@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/macaroni-os/macaronictl/pkg/boot"
 	"github.com/macaroni-os/macaronictl/pkg/initrd"
 	"github.com/macaroni-os/macaronictl/pkg/kernel"
 	kernelspecs "github.com/macaroni-os/macaronictl/pkg/kernel/specs"
@@ -79,6 +80,11 @@ $> # if not present or to the next release of the same kernel after the
 $> # upgrade. In addition, it purges old initrd images and update grub.cfg.
 $> macaronictl kernel geninitrd --all --set-links --purge --grub
 
+$> # Generate all initrd images of the kernels available on boot dir,
+$> # purge old initrd images and regenerate the GRUB menu from the
+$> # /etc/boot.conf file (like macaronictl boot update).
+$> macaronictl kernel geninitrd --all --purge --boot-update
+
 $> # Just show what dracut commands will be executed for every initrd images.
 $> macaronictl kernel geninitrd --all --dry-run
 
@@ -96,13 +102,22 @@ $> macaronictl kernel geninitrd --version 5.10.42 --ktype vanilla
 		PreRun: func(cmd *cobra.Command, args []string) {
 			all, _ := cmd.Flags().GetBool("all")
 			version, _ := cmd.Flags().GetString("version")
+			grub, _ := cmd.Flags().GetBool("grub")
+			bootUpdate, _ := cmd.Flags().GetBool("boot-update")
 			if !all && version == "" {
 				fmt.Println("You need to use --all or --version")
+				if bootUpdate {
+					os.Exit(1)
+				}
+			}
+			if bootUpdate && grub {
+				fmt.Println("Options --boot-update and --grub are mutually exclusive.")
+				os.Exit(1)
 			}
 		},
 		Run: func(cmd *cobra.Command, args []string) {
 
-			bootDir, _ := cmd.Flags().GetString("bootDir")
+			bootDir, _ := cmd.Flags().GetString("bootdir")
 			all, _ := cmd.Flags().GetBool("all")
 			setLinks, _ := cmd.Flags().GetBool("set-links")
 			version, _ := cmd.Flags().GetString("version")
@@ -112,6 +127,44 @@ $> macaronictl kernel geninitrd --version 5.10.42 --ktype vanilla
 			purge, _ := cmd.Flags().GetBool("purge")
 			grub, _ := cmd.Flags().GetBool("grub")
 			kernelProfilesDir, _ := cmd.Flags().GetString("kernel-profiles-dir")
+			bootUpdate, _ := cmd.Flags().GetBool("boot-update")
+			bootConf, _ := cmd.Flags().GetString("boot-conf")
+			bootConfDefaults, _ := cmd.Flags().GetString("boot-conf-defaults")
+
+			// With --boot-update the boot directory is read from /etc/boot.conf
+			// and every error is fatal to avoid a GRUB menu with broken entries.
+			var bootConfig *boot.Config
+			cleanup := func() {}
+			fatal := func(msg string) {
+				cleanup()
+				fmt.Println(msg)
+				os.Exit(1)
+			}
+
+			if bootUpdate {
+				var err error
+				bootConfig, err = boot.LoadConfig("/", bootConf, bootConfDefaults)
+				if err != nil {
+					fatal("Error on load boot configuration: " + err.Error())
+				}
+
+				if cmd.Flags().Changed("bootdir") && filepath.Clean(bootDir) != bootConfig.BootDir() {
+					fatal("The --bootdir option must match the boot/path of " + bootConf)
+				}
+				bootDir = bootConfig.BootDir()
+
+				if dryRun {
+					// Avoid changes on the boot directory.
+					setLinks = false
+					purge = false
+				}
+
+				cleanup, err = bootConfig.MountBoot(dryRun)
+				if err != nil {
+					fatal("Error on mount boot filesystems: " + err.Error())
+				}
+				defer cleanup()
+			}
 
 			types := []kernelspecs.KernelType{}
 
@@ -126,14 +179,12 @@ $> macaronictl kernel geninitrd --version 5.10.42 --ktype vanilla
 
 			bootFiles, err := kernel.ReadBootDir(bootDir, types)
 			if err != nil {
-				fmt.Println("Error on read boot directory: " + err.Error())
-				os.Exit(1)
+				fatal("Error on read boot directory: " + err.Error())
 			}
 
 			release, err := utils.OsRelease()
 			if err != nil {
-				fmt.Println("Error on retrieve os release: " + err.Error())
-				os.Exit(1)
+				fatal("Error on retrieve os release: " + err.Error())
 			}
 
 			// TODO: default dracut options will be read from configuration.
@@ -153,7 +204,10 @@ $> macaronictl kernel geninitrd --version 5.10.42 --ktype vanilla
 					}
 
 					err := dracutBuilder.Build(bootFiles.Files[idx], bootFiles.Dir)
-					if err != nil {
+					if err != nil && bootUpdate {
+						fatal(fmt.Sprintf("Error on generate initrd image for kernel %s: %s",
+							f.Kernel.GetFilename(), err.Error()))
+					} else if err != nil {
 						fmt.Println(fmt.Sprintf("Error on generate initrd image for kernel %s: %s. I go ahead.",
 							f.Kernel.GetFilename(),
 							err.Error(),
@@ -184,7 +238,10 @@ $> macaronictl kernel geninitrd --version 5.10.42 --ktype vanilla
 
 					if kf != nil {
 						err := setFilesLinks(kf, bootFiles.Dir, release)
-						if err != nil {
+						if err != nil && bootUpdate {
+							fatal(fmt.Sprintf("Error on set links for kernel %s: %s",
+								kf.Kernel.GetVersion(), err.Error()))
+						} else if err != nil {
 							fmt.Println(fmt.Sprintf("Error on set links for kernel %s: %s",
 								kf.Kernel.GetVersion(),
 								err.Error(),
@@ -197,12 +254,14 @@ $> macaronictl kernel geninitrd --version 5.10.42 --ktype vanilla
 
 				file, err := bootFiles.GetFile(version, ktype)
 				if err != nil {
-					fmt.Println(err.Error())
-					os.Exit(1)
+					fatal(err.Error())
 				}
 
 				err = dracutBuilder.Build(file, bootFiles.Dir)
-				if err != nil {
+				if err != nil && bootUpdate {
+					fatal(fmt.Sprintf("Error on generate initrd image for kernel %s: %s",
+						file.Kernel.GetFilename(), err.Error()))
+				} else if err != nil {
 					fmt.Println(fmt.Sprintf("Error on generate initrd image for kernel %s: %s. I go ahead.",
 						file.Kernel.GetFilename(),
 						err.Error(),
@@ -212,7 +271,10 @@ $> macaronictl kernel geninitrd --version 5.10.42 --ktype vanilla
 				if setLinks {
 
 					err := setFilesLinks(file, bootFiles.Dir, release)
-					if err != nil {
+					if err != nil && bootUpdate {
+						fatal(fmt.Sprintf("Error on set links for kernel %s: %s",
+							file.Kernel.GetVersion(), err.Error()))
+					} else if err != nil {
 						fmt.Println(fmt.Sprintf("Error on set links for kernel %s: %s",
 							file.Kernel.GetVersion(),
 							err.Error(),
@@ -220,6 +282,25 @@ $> macaronictl kernel geninitrd --version 5.10.42 --ktype vanilla
 					}
 				}
 
+			}
+
+			// Update the GRUB menu from /etc/boot.conf
+			if bootUpdate {
+				err = bootConfig.Update(os.Stdout, boot.Options{
+					DryRun:         dryRun,
+					RequireInitrds: true,
+				})
+				if err != nil {
+					fatal("Error on update the boot menu: " + err.Error())
+				}
+
+				if purge {
+					// Preserve the initrd images used by the menu entries.
+					err = bootConfig.ExcludeReferencedInitrds(bootFiles)
+					if err != nil {
+						fatal("Error on retrieve the initrd images of the boot menu: " + err.Error())
+					}
+				}
 			}
 
 			// Purge orphan initrd
@@ -234,9 +315,8 @@ $> macaronictl kernel geninitrd --version 5.10.42 --ktype vanilla
 			if grub {
 				err = kernel.GrubMkconfig(filepath.Join(bootFiles.Dir, "/grub/grub.cfg"), dryRun)
 				if err != nil {
-					fmt.Println(fmt.Sprintf("Error on update grub.cfg: %s", err.Error()))
 					// TODO: We need ignore it?
-					os.Exit(1)
+					fatal(fmt.Sprintf("Error on update grub.cfg: %s", err.Error()))
 				}
 			}
 
@@ -248,7 +328,11 @@ $> macaronictl kernel geninitrd --version 5.10.42 --ktype vanilla
 	flags.Bool("dry-run", false, "Dry run commands.")
 	flags.Bool("set-links", false, "Set bzImage and Initrd links for the selected kernel or update links of the upgraded kernel.")
 	flags.Bool("purge", false, "Clean orphan initrd images without kernel.")
-	flags.Bool("grub", false, "Update grub.cfg.")
+	flags.Bool("grub", false, "Update grub.cfg with grub-mkconfig.")
+	flags.Bool("boot-update", false, "Update grub.cfg from "+boot.ConfigFile+" (like macaronictl boot update).")
+	flags.String("boot-conf", boot.ConfigFile, "Path of the boot configuration file used with --boot-update.")
+	flags.String("boot-conf-defaults", boot.DefaultsFile,
+		"Path of the file with the default boot settings used with --boot-update.")
 	flags.String("bootdir", "/boot", "Directory where analyze kernel files.")
 	flags.String("version", "", "Specify the kernel version of the initrd image to build.")
 	flags.String("ktype", "", "Specify the kernel type of the initrd image to build.")

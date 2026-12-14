@@ -7,6 +7,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/macaroni-os/macaronictl/pkg/logger"
@@ -62,6 +63,7 @@ func initCommand(rootCmd *cobra.Command, config *specs.MacaroniCtlConfig) {
 		envUpdateCommand(config),
 		etcUpdateCommand(config),
 		kernelCmdCommand(config),
+		bootCmdCommand(config),
 		browserCmdCommand(config),
 		pamCmdCommand(config),
 	)
@@ -113,6 +115,14 @@ func Execute() {
 	}
 
 	initCommand(rootCmd, config)
+
+	// When called as boot-update (ego) run the boot command in
+	// order to help ego users on follow the same pattern.
+	// NOTE: The symlink to /usr/bin/boot-update could be installed
+	//       only when ego is been replaced.
+	if filepath.Base(os.Args[0]) == "boot-update" {
+		rootCmd.SetArgs(append([]string{"boot"}, os.Args[1:]...))
+	}
 
 	// Start command execution
 	if err := rootCmd.Execute(); err != nil {
