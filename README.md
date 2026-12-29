@@ -71,6 +71,11 @@ some simplification.
 It read the same `/etc/etc-update.conf` configuration file and it permits to
 use `vim`, `emacs`.
 
+The updates of the files matching the `CONFIG_PROTECT_MASK` paths (files or
+directories) defined in `/etc/profile.env` are merged automatically, unless a more
+specific `CONFIG_PROTECT` path exists. Additional masks could be defined
+with the `--mask-path|-m` option.
+
 ```bash
 $> macaronictl etc-update
 ```

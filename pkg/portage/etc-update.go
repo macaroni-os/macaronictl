@@ -34,6 +34,9 @@ type EtcUpdateTask struct {
 	Opts     *EtcUpdateOpts
 	Conf     *EtcUpdateConf
 	FilesMap map[string][]string
+	// CONFIG_PROTECT paths. A path more specific than the mask
+	// that contains it stays protected.
+	ProtectPaths []string
 
 	AutomergeAll bool
 	DiscardAll   bool
@@ -43,7 +46,7 @@ type EtcUpdateConf struct {
 	// mode - true for text, false for menu (support incomplete)
 	ModeText bool `yaml:"mode" json:"mode"`
 	// Whether to clear the term prior to each display or not
-	ClearTerm bool `yaml:"clear_term" json:"mode"`
+	ClearTerm bool `yaml:"clear_term" json:"clear_term"`
 	// Whether trivial/comment changes should be automerged
 	EuAutomerge bool `yaml:"eu_automerge" json:"eu_automerge"`
 	// arguments used whenever rm is called
@@ -233,55 +236,52 @@ func EtcUpdate(rootdir string, opts *EtcUpdateOpts) error {
 
 	}
 
+	configProtect := []string{}
+	configProtectMask := []string{}
+
+	profileEnvFile := filepath.Join(rootdir, "/etc/profile.env")
+	if utils.Exists(profileEnvFile) {
+		profEnvs, err := ParseEnvFile(profileEnvFile)
+		if err != nil {
+			return err
+		}
+
+		configProtect = append(configProtect,
+			strings.Fields(profEnvs["CONFIG_PROTECT"])...)
+		configProtectMask = append(configProtectMask,
+			strings.Fields(profEnvs["CONFIG_PROTECT_MASK"])...)
+	}
+
+	if !utils.KeyInList("/etc", &configProtect) {
+		// NOTE: Normally, it seems that on profile.env
+		//       is not present /etc that instead is available
+		//       with `portageq envvar -v CONFIG_PROTECT`
+		configProtect = append([]string{"/etc"},
+			configProtect...)
+	}
+
+	// Add Macaroni OS masks if not availables
+	macaroniOsMask := []string{
+		"/etc/macaroni/release",
+		"/etc/os-release",
+	}
+
+	for _, mom := range macaroniOsMask {
+		if !utils.KeyInList(mom, &configProtectMask) {
+			configProtectMask = append(configProtectMask,
+				mom,
+			)
+		}
+	}
+
+	// NOTE: As in the Portage etc-update the masks are always used,
+	//       also when the user defines custom paths.
+	opts.MaskPaths = append(opts.MaskPaths, configProtectMask...)
+
 	if len(opts.Paths) == 0 {
-		// POST: No user custom paths defined. Retrieve the
+		// POST: No user custom paths defined. Using the
 		//       protect config directories.
-
-		configProtect := []string{}
-		configProtectMask := []string{}
-
-		profileEnvFile := filepath.Join(rootdir, "/etc/profile.env")
-		if utils.Exists(profileEnvFile) {
-			profEnvs, err := ParseEnvFile(profileEnvFile)
-			if err != nil {
-				return err
-			}
-
-			if val, ok := profEnvs["CONFIG_PROTECT"]; ok {
-				configProtect = append(configProtect,
-					strings.Split(val, " ")...)
-			}
-
-			if val, ok := profEnvs["CONFIG_PROTECT_MASK"]; ok {
-				configProtectMask = append(configProtectMask,
-					strings.Split(val, " ")...)
-			}
-		}
-
-		if !utils.KeyInList("/etc", &configProtect) {
-			// NOTE: Normally, it seems that on profile.env
-			//       is not present /etc that instead is available
-			//       with `portageq envvar -v CONFIG_PROTECT`
-			configProtect = append([]string{"/etc"},
-				configProtect...)
-		}
-
-		// Add Macaroni OS masks if not availables
-		macaroniOsMask := []string{
-			"/etc/macaroni/release",
-			"/etc/os-release",
-		}
-
-		for _, mom := range macaroniOsMask {
-			if !utils.KeyInList(mom, &configProtectMask) {
-				configProtectMask = append(configProtectMask,
-					mom,
-				)
-			}
-		}
-
 		opts.Paths = configProtect
-		opts.MaskPaths = append(opts.MaskPaths, configProtectMask...)
 	}
 
 	task := &EtcUpdateTask{
@@ -291,6 +291,7 @@ func EtcUpdate(rootdir string, opts *EtcUpdateOpts) error {
 		Rootdir:      rootdir,
 		AutomergeAll: false,
 		DiscardAll:   false,
+		ProtectPaths: configProtect,
 	}
 
 	err = scan(rootdir, task)
@@ -310,9 +311,12 @@ func EtcUpdate(rootdir string, opts *EtcUpdateOpts) error {
 		return err
 	}
 
-	err = processFiles(task)
-	if err != nil {
-		return err
+	// Avoid an empty menu when all files are been automerged.
+	if len(task.FilesMap) > 0 {
+		err = processFiles(task)
+		if err != nil {
+			return err
+		}
 	}
 
 	log.Info("Nothing left to do; exiting. :)")
@@ -320,49 +324,55 @@ func EtcUpdate(rootdir string, opts *EtcUpdateOpts) error {
 	return nil
 }
 
+// longestMatch returns the length of the longest path of the list that
+// is equal to file or is one of its parent directories. 0 if there
+// isn't a match. So, /etc/foo doesn't match /etc/foobar.
+func longestMatch(file string, paths []string) int {
+	ans := 0
+	for _, p := range paths {
+		p = filepath.Join("/", p)
+		if file == p || strings.HasPrefix(file, strings.TrimSuffix(p, "/")+"/") {
+			ans = max(ans, len(p))
+		}
+	}
+	return ans
+}
+
+// isMasked follows the logic of the Portage ConfigProtect class:
+// between CONFIG_PROTECT and CONFIG_PROTECT_MASK wins the most specific
+// path, and the mask wins when they are equal.
+func isMasked(file string, protectPaths, maskPaths []string) bool {
+	masked := longestMatch(file, maskPaths)
+	return masked > 0 && masked >= longestMatch(file, protectPaths)
+}
+
 func checkMasked(task *EtcUpdateTask) error {
 	log := logger.GetDefaultLogger()
 
-	file2Remove := []string{}
-
 	for f, cfgs := range task.FilesMap {
 
-		base := f
-		// Get rootfs full path.
-		if task.Rootdir != "/" {
-			if strings.HasPrefix(f, task.Rootdir) {
-				base = base[len(task.Rootdir):]
-			}
-		}
+		// NOTE: The keys of the map are without the rootdir prefix
+		//       that is instead present on the ._cfg files.
+		base := filepath.Join("/", f)
 
 		log.Debug("Checking", base, "...", task.Rootdir)
 
-		if utils.KeyInList(base, &task.Opts.MaskPaths) {
-			log.Info(fmt.Sprintf(
-				"Automerging file %s config protect masked.", base))
+		if !isMasked(base, task.ProtectPaths, task.Opts.MaskPaths) {
+			continue
+		}
 
-			// Merge all files
-			for _, c := range cfgs {
-				err := os.Remove(f)
-				if err != nil {
-					return err
-				}
+		log.Info(fmt.Sprintf(
+			"Automerging file %s config protect masked.", base))
 
-				err = os.Rename(c, f)
-				if err != nil {
-					return err
-				}
+		// Merge all files. The last update wins.
+		for _, c := range cfgs {
+			err := os.Rename(c, filepath.Join(task.Rootdir, base))
+			if err != nil {
+				return err
 			}
-
-			file2Remove = append(file2Remove, f)
 		}
 
-	}
-
-	if len(file2Remove) > 0 {
-		for _, f := range file2Remove {
-			delete(task.FilesMap, f)
-		}
+		delete(task.FilesMap, f)
 	}
 
 	return nil
@@ -381,8 +391,8 @@ func processFiles(task *EtcUpdateTask) error {
 
 		fmt.Println(
 			`The following is the list of files which need updating, each
-configuration file is followed by a list of possible replacement files.
-`)
+configuration file is followed by a list of possible replacement files.`)
+		fmt.Println("")
 
 		for k := range task.FilesMap {
 			filesList = append(filesList, k)
@@ -394,8 +404,8 @@ configuration file is followed by a list of possible replacement files.
 		fmt.Println(`
 [ -1] to exit
 [ -3] to auto merge all files
-[ -7] to discard all updates
-`)
+[ -7] to discard all updates`)
+		fmt.Println("")
 
 		fmt.Print(`
 Please select a file to edit by entering the corresponding number.
@@ -440,7 +450,7 @@ Please select a file to edit by entering the corresponding number.
 		default:
 			if res > idx {
 				log.Warning(fmt.Sprintf(
-					"Value '%s is not valid. Try again.", res))
+					"Value '%d' is not valid. Try again.", res))
 			} else {
 				err = processFile(filesList[res-1], task)
 				if err != nil {
@@ -511,7 +521,7 @@ Please select a file to process (-1 to exit this file): `)
 			default:
 				if res > len(cfgs) {
 					log.Warning(fmt.Sprintf(
-						"Value '%s is not valid. Try again.", res))
+						"Value '%d' is not valid. Try again.", res))
 					break
 				}
 
@@ -558,7 +568,8 @@ func doCfg(ofile, cfg string, task *EtcUpdateTask) error {
 	completed := false
 	ask := ""
 	fabs := filepath.Join(task.Rootdir, ofile)
-	cfgabs := filepath.Join(task.Rootdir, cfg)
+	// NOTE: cfg already contains the rootdir prefix, ofile doesn't.
+	cfgabs := cfg
 
 	if task.DiscardAll {
 
@@ -574,14 +585,14 @@ func doCfg(ofile, cfg string, task *EtcUpdateTask) error {
 	}
 
 	// Retrieve original file options/mode
-	info, err := os.Stat(ofile)
+	info, err := os.Stat(fabs)
 	if err != nil {
 		return err
 	}
 
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
-		return fmt.Errorf("Unexpected error retrieve file stats for %s", ofile)
+		return fmt.Errorf("Unexpected error retrieve file stats for %s", fabs)
 	}
 
 	// Prepare temporary directory used to store diff files.
@@ -673,10 +684,7 @@ func doCfg(ofile, cfg string, task *EtcUpdateTask) error {
 	if task.AutomergeAll {
 
 		autoMergeFunc := func() error {
-			err = os.Remove(fabs)
-			if err != nil {
-				return err
-			}
+			// Rename replaces the original file atomically.
 			err = os.Rename(cfgabs, fabs)
 			if err != nil {
 				return err
@@ -724,10 +732,7 @@ Please select from the menu above (-1 to ignore this update): `, cfg))
 
 		case 1:
 			// POST: Replace original with update
-			err = os.Remove(fabs)
-			if err != nil {
-				return err
-			}
+			// Rename replaces the original file atomically.
 			err = os.Rename(cfgabs, fabs)
 			if err != nil {
 				return err
@@ -806,7 +811,7 @@ func scanDir(dir string, task *EtcUpdateTask) error {
 			continue
 		}
 
-		forig := filepath.Join(dir, strings.Join(words[2:], ""))
+		forig := filepath.Join(dir, strings.Join(words[2:], "_"))
 		// Check if the file exists - #1
 		if !utils.Exists(forig) {
 			log.Info(fmt.Sprintf(
@@ -832,7 +837,7 @@ func scanFile(file string, task *EtcUpdateTask) error {
 	dir := filepath.Dir(file)
 	base := filepath.Base(file)
 	regexCfgs := regexp.MustCompile(
-		fmt.Sprintf(`^._cfg[0-9]+_%s$`, base))
+		fmt.Sprintf(`^\._cfg[0-9]+_%s$`, regexp.QuoteMeta(base)))
 
 	sanitizedFile := file
 	if task.Rootdir != "/" {
@@ -841,7 +846,7 @@ func scanFile(file string, task *EtcUpdateTask) error {
 
 	log.Debug("Scan file", sanitizedFile)
 	// Check if the file is already been processed
-	if _, ok := task.FilesMap[file]; ok {
+	if _, ok := task.FilesMap[sanitizedFile]; ok {
 		return nil
 	}
 
@@ -959,7 +964,7 @@ func diffCommand(conf *EtcUpdateConf, file1, file2 string, quiet bool) error {
 
 	if cmd.ProcessState.ExitCode() != 0 {
 		return fmt.Errorf(
-			"%s command exiting with %d", cmd.ProcessState.ExitCode())
+			"%s command exiting with %d", args[0], cmd.ProcessState.ExitCode())
 	}
 
 	return nil
@@ -1004,7 +1009,7 @@ func mergeCommand(conf *EtcUpdateConf,
 
 		if cmd.ProcessState.ExitCode() == 2 {
 			return fmt.Errorf(
-				"%s command exiting with %d", cmd.ProcessState.ExitCode())
+				"%s command exiting with %d", args[0], cmd.ProcessState.ExitCode())
 		}
 
 	} else {
@@ -1016,7 +1021,7 @@ func mergeCommand(conf *EtcUpdateConf,
 
 		if cmd.ProcessState.ExitCode() != 0 {
 			return fmt.Errorf(
-				"%s command exiting with %d", cmd.ProcessState.ExitCode())
+				"%s command exiting with %d", args[0], cmd.ProcessState.ExitCode())
 		}
 	}
 
