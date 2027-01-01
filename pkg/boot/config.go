@@ -86,6 +86,9 @@ func LoadConfig(root, configFile, defaultsFile string) (*Config, error) {
 	if value, err := strconv.Atoi(cfg.Get("boot", "timeout")); err != nil || value < 0 {
 		return nil, cfg.settingError("boot", "timeout", "expected a non-negative integer")
 	}
+	if value := cfg.Get("grub", "search"); value != "" && value != "uuid" && value != "none" {
+		return nil, cfg.settingError("grub", "search", fmt.Sprintf("unsupported search %q (expected uuid or none)", value))
+	}
 	for _, section := range append([]string{"default"}, cfg.config.sections...) {
 		if section != "default" && !isMenuSection(section) {
 			continue

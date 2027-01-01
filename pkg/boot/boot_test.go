@@ -39,6 +39,7 @@ var _ = Describe("Boot", func() {
 				Expect(err.Error()).To(ContainSubstring(ConfigFile + expected))
 			},
 			Entry("unsupported bootloader", "boot {\n\tgenerate other\n}\n", ":2: unsupported bootloader"),
+			Entry("unsupported search", "grub {\n\tsearch label\n}\n", ":2: unsupported search"),
 			Entry("unclosed section", "boot {\n\ttimeout 5\n", ":2: expected '}'"),
 			Entry("invalid kernel pattern", "\"Linux\" {\n\tkernel kernel[-v\n}\n", ":2: invalid kernel pattern"),
 		)
@@ -138,6 +139,43 @@ var _ = Describe("Boot", func() {
 			Expect(string(data)).To(ContainSubstring(GeneratedMarker))
 			Expect(string(data)).To(ContainSubstring("rand_id='OLDID'"))
 			Expect(string(data)).To(ContainSubstring("panic=10"))
+		})
+
+		It("Skip grub-probe with search none", func() {
+			if _, err := exec.LookPath("grub-script-check"); err != nil {
+				Skip("grub-script-check is not installed")
+			}
+
+			tools := GinkgoT().TempDir()
+			GinkgoT().Setenv("PATH", tools+":"+os.Getenv("PATH"))
+			// As in a chroot where the device of the rootfs isn't visible:
+			// only the device of the chainloader entry is available.
+			writeFile(filepath.Join(tools, "grub-probe"),
+				"#!/bin/sh\n[ \"$2\" = --device ] || exit 1\ncase \"$1\" in\n--target=fs_uuid) echo abc;;\nesac\n", 0755)
+			writeFile(filepath.Join(tools, "grub-mkrelpath"),
+				"#!/bin/sh\nprintf '/%s\\n' \"${1##*/}\"\n", 0755)
+
+			config := "\"Live\" {\n kernel kernel[-v]\n params root=live:CDLABEL=LIVE\n}\n" +
+				"\"Windows\" {\n type win10\n params root=/dev/sda2\n}\n"
+			writeFile(filepath.Join(root, "boot/kernel-vanilla-x86_64-6.12.8-macaroni"), "", 0644)
+
+			writeFile(filepath.Join(root, ConfigFile), config, 0644)
+			cfg, err := LoadConfig(root, "", "")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(cfg.Update(&bytes.Buffer{}, Options{})).ToNot(Succeed())
+
+			writeFile(filepath.Join(root, ConfigFile), "grub {\n search none\n}\n"+config, 0644)
+			cfg, err = LoadConfig(root, "", "")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(cfg.Update(&bytes.Buffer{}, Options{})).To(Succeed())
+
+			data, err := os.ReadFile(cfg.grubFile())
+			Expect(err).ToNot(HaveOccurred())
+			live, windows, found := strings.Cut(string(data), "menuentry 'Windows'")
+			Expect(found).To(BeTrue())
+			Expect(live).To(ContainSubstring("  linux '/kernel-vanilla-x86_64-6.12.8-macaroni' root=live:CDLABEL=LIVE"))
+			Expect(live).ToNot(ContainSubstring("search --no-floppy"))
+			Expect(windows).To(ContainSubstring("search --no-floppy --fs-uuid --set=root 'abc'"))
 		})
 
 		It("Generate the serial terminal and the chainloader entries", func() {

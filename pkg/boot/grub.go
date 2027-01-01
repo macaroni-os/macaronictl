@@ -43,8 +43,15 @@ func (c *Config) probe(device bool, path, target string) (string, error) {
 }
 
 // grubRoot returns the GRUB commands to load the modules and
-// to set the root of the filesystem of the path.
+// to set the root of the filesystem of the path. With grub/search none
+// it returns an empty string for the files, without executing grub-probe:
+// GRUB reads them from the device where it has been started. The devices
+// of the chainloader entries are always searched.
 func (c *Config) grubRoot(device bool, path string) (string, error) {
+	if !device && c.Get("grub", "search") == "none" {
+		return "", nil
+	}
+
 	ans := ""
 
 	uuid, err := c.probe(device, path, "fs_uuid")
