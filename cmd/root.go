@@ -18,11 +18,11 @@ import (
 )
 
 const (
-	cliName = `Copyright (c) 2020-2026 Macaroni OS - Daniele Rondina
+	cliName = `Copyright (c) 2020-2027 Macaroni OS - Daniele Rondina
 
 Macaroni OS System Management Tool`
 
-	MACARONICTL_VERSION = `0.12.1`
+	MACARONICTL_VERSION = `0.13.0`
 )
 
 var (
