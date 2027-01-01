@@ -234,6 +234,21 @@ is used to find the initrd image of every kernel. The values `root=auto`
 and `rootfstype=auto` are resolved from `/etc/fstab`. Only GRUB is supported
 as bootloader (`generate grub`).
 
+Every entry searches the filesystem of its kernel through the UUID returned by
+`grub-probe`. This is wrong when the menu is generated on a system different
+from the one that will be booted, for example for a live ISO, and in a chroot
+`grub-probe` could fail. With `search none` (default `uuid`) `grub-probe` isn't
+executed for the kernels, the font and the background, and GRUB reads the files
+from the device where it has been started:
+
+```
+grub {
+	search none
+}
+```
+
+The chainloader entries always search their device.
+
 Before the generation of the menu the filesystems of the boot directories
 defined in `/etc/fstab` and not mounted are mounted and then unmounted at
 the end. The early CPU microcode image (`early_ucode.cpio` for Intel,
